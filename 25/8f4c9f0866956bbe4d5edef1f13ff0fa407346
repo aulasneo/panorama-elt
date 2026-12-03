@@ -1,0 +1,32 @@
+.bumpversion.cfg
+  s_454494c63592ef::t_caa8ae31b160ef 5
+panorama_elt/__about__.py
+  s_454494c63592ef::t_fa7102856ad04d 2
+panorama_elt/panorama_elt.py
+  s_454494c63592ef::t_9ee2b9189ba788 200-201,235-236
+tests/test_panorama_elt_cli.py
+  s_454494c63592ef::t_f25df71eca6ac0 149,156,159,182
+tests/test_verawood_reliability.py
+  s_454494c63592ef::t_ca45d08df26c34 189,203,209,218-226,228-235
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "258f4c9f0866956bbe4d5edef1f13ff0fa407346",
+  "prompts": {},
+  "humans": {
+    "h_67430f944e00e2": {
+      "author": "Andrés González <andres@aulasneo.com>"
+    }
+  },
+  "sessions": {
+    "s_454494c63592ef": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a23cce-22fe-7950-9eb3-93e84e977d2f",
+        "model": "gpt-6.2-astra"
+      },
+      "human_author": "Andrés González <andres@aulasneo.com>"
+    }
+  }
+}
