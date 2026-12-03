@@ -146,16 +146,17 @@ def test_cli_extracts_dynamically_named_csv(patch_boto3, tmp_path, selector):
     ]
 
 
-def test_dynamic_discovery_failure_allows_independent_csv_upload(patch_boto3, tmp_path):
+def test_dynamic_discovery_failure_allows_independent_csv_upload(patch_boto3, tmp_path, caplog):
     config = tmp_path / "settings.yaml"
     _write_settings(tmp_path)
     settings = yaml.safe_load(config.read_text())
     settings["datasources"].insert(0, {"type": "xls", "name": "broken", "location": str(tmp_path / "missing.xlsx")})
     config.write_text(yaml.safe_dump(settings))
     result = CliRunner().invoke(panorama_elt.cli, [
-        "--settings", str(config), "extract-and-load", "--tables", "enrollments",
+        "--settings", str(config), "extract-and-load", "--tables", "enrollments,enrolments",
     ])
     assert result.exit_code == 1
+    assert "Unmatched requested tables: enrolments" in caplog.text
     assert "broken:" in result.output
     assert "missing.xlsx" in result.output
     assert [upload for session in patch_boto3 for upload in session.s3.uploaded] == [
@@ -178,7 +179,7 @@ def test_empty_partition_fields_rejected():
     import click
 
     with pytest.raises(click.ClickException, match="at least one field"):
-        panorama_elt.validate_settings({"datalake": {}, "datasources": [
+        panorama_elt.validate_settings({"datalake": {"base_prefix": "p"}, "datasources": [
             {"name": "mysql", "type": "mysql", "tables": [
                 {"name": "data", "partitions": {"partition_fields": []}},
             ]},

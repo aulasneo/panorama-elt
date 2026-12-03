@@ -186,7 +186,7 @@ def test_zero_problem_weight_does_not_load_definition(monkeypatch):
 ])
 def test_mysql_config_rejected_before_connecting(table):
     with pytest.raises(click.ClickException):
-        panorama_elt.validate_settings({'datalake': {}, 'datasources': [
+        panorama_elt.validate_settings({'datalake': {'base_prefix': 'p'}, 'datasources': [
             {'name': 'source', 'type': 'mysql', 'tables': [table]},
         ]})
 
@@ -200,13 +200,13 @@ def test_mysql_config_rejected_before_connecting(table):
 ])
 def test_incompatible_athena_names_fail_mysql_preflight(table):
     with pytest.raises(click.ClickException, match="Invalid SQL identifier"):
-        panorama_elt.validate_settings({"datalake": {}, "datasources": [
+        panorama_elt.validate_settings({"datalake": {"base_prefix": "p"}, "datasources": [
             {"name": "mysql", "type": "mysql", "tables": [table]},
         ]})
 
 
 def test_mysql_source_names_can_differ_from_athena_destinations():
-    panorama_elt.validate_settings({"datalake": {}, "datasources": [
+    panorama_elt.validate_settings({"datalake": {"base_prefix": "p"}, "datasources": [
         {"name": "mysql", "type": "mysql", "tables": [{
             "name": "source`$table", "datalake_s3_table": "events",
             "fields": [{"name": "1org"}],
@@ -215,8 +215,24 @@ def test_mysql_source_names_can_differ_from_athena_destinations():
     ]})
 
 
-def test_valid_mysql_partition_configuration():
+@pytest.mark.parametrize('overrides', [{}, {'datalake_table_name': 'raw'}, {'datalake_table_view': 'view'}])
+def test_default_athena_names_require_prefix(overrides):
+    with pytest.raises(click.ClickException, match=r'datalake\.base_prefix'):
+        panorama_elt.validate_settings({'datalake': {}, 'datasources': [
+            {'name': 'source', 'type': 'mysql', 'tables': [{'name': 'events', **overrides}]},
+        ]})
+
+
+def test_explicit_athena_names_allow_missing_prefix():
     panorama_elt.validate_settings({'datalake': {}, 'datasources': [
+        {'name': 'source', 'type': 'mysql', 'tables': [
+            {'name': 'events', 'datalake_table_name': 'raw', 'datalake_table_view': 'view'},
+        ]},
+    ]})
+
+
+def test_valid_mysql_partition_configuration():
+    panorama_elt.validate_settings({'datalake': {'base_prefix': 'p'}, 'datasources': [
         {'name': 'source', 'type': 'mysql', 'tables': [
             {'name': 'events', 'fields': [{'name': 'id'}, {'name': 'org'}],
              'partitions': {'partition_fields': ['org'], 'interval': '1 day', 'timestamp_field': 'created'}},

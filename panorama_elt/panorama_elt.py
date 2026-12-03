@@ -197,6 +197,8 @@ def _dispatch(ctx, worker, all_, datasource, tables, **extra):
                         discovery_failures[source['name']] = exc
         missing = set(tables.split(',')) - known
         if discovery_failures:
+            if missing:
+                log.warning('Discovery incomplete. Unmatched requested tables: %s', ', '.join(sorted(missing)))
             extra['discovery_failures'] = discovery_failures
         elif missing:
             raise click.UsageError(f'Unknown tables: {sorted(missing)}')
@@ -230,6 +232,8 @@ def _iter_tables(settings, datasource=None, tables=None):
 
 def _datalake_names(table_setting, base_prefix):
     """Return the (table, view) datalake names for a table setting, with defaults."""
+    if not base_prefix and not (table_setting.get('datalake_table_name') and table_setting.get('datalake_table_view')):
+        raise click.ClickException('datalake.base_prefix is required to generate default Athena table or view names')
     name = table_setting.get('datalake_s3_table') or table_setting.get('name')
     table_name = table_setting.get('datalake_table_name') or "{}_raw_{}".format(base_prefix, name)
     view_name = table_setting.get('datalake_table_view') or "{}_table_{}".format(base_prefix, name)
