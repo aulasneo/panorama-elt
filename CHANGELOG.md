@@ -1,6 +1,6 @@
 # Change log
 
-## Version 1.1.0 (2026-12-03)
+## Unreleased
 
 Support comma-separated MongoDB hosts in MONGODB_HOST.
 
