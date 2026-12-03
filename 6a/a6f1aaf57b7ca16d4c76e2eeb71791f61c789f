@@ -1,0 +1,32 @@
+tests/test_verawood_reliability.py
+  s_454494c63592ef::t_860d1c9308840c 194-217
+panorama_elt/panorama_elt.py
+  s_454494c63592ef::t_860d1c9308840c 18,21,69-71,78,91,95
+  s_454494c63592ef::t_bbc743a93a3715 189,193-197,199-201,253,260-261,263-264
+tests/test_mysql_datasource.py
+  s_454494c63592ef::t_484a5ab8623c80 2,62,69-70,191,270-272
+  s_454494c63592ef::t_86ed2fb3f5f82d 273
+tests/test_panorama_elt_cli.py
+  s_454494c63592ef::t_033020b6ef8e38 144-163
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "6aa6f1aaf57b7ca16d4c76e2eeb71791f61c789f",
+  "prompts": {},
+  "humans": {
+    "h_67430f944e00e2": {
+      "author": "Andrés González <andres@aulasneo.com>"
+    }
+  },
+  "sessions": {
+    "s_454494c63592ef": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a23cce-22fe-7950-9eb3-93e84e977d2f",
+        "model": "gpt-6.2-astra"
+      },
+      "human_author": "Andrés González <andres@aulasneo.com>"
+    }
+  }
+}
