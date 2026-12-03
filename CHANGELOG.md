@@ -1,6 +1,6 @@
 # Change log
 
-## Unreleased
+## Version 1.1.0 (2026-12-03)
 
 feat: support multiple URIs in MONGODB_HOST.
 
