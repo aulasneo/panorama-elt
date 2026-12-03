@@ -1,0 +1,59 @@
+panorama_elt/panorama_elt.py
+  s_454494c63592ef::t_c29f3254487976 27-30,86,127,167,187-190,198-200,258,266,269,409
+  s_454494c63592ef::t_dd88cb5528e4f1 77-79,85
+panorama_elt/mysql_datasource/mysql_datasource.py
+  s_454494c63592ef::t_49c6e4dc22d1a1 59
+  s_454494c63592ef::t_ddd1f00503c7f8 8,58,61,368
+tests/test_panorama_elt_cli.py
+  s_454494c63592ef::t_7ad5627367cbbf 133-166
+panorama_elt/xls_datasource/xls_datasource.py
+  s_454494c63592ef::t_c29f3254487976 87-94
+tests/test_xls_datasource.py
+  s_454494c63592ef::t_c29f3254487976 9,14,16-18,68
+CHANGELOG.md
+  s_454494c63592ef::t_49c6e4dc22d1a1 5-7
+panorama_elt/panorama_datalake/panorama_datalake.py
+  s_454494c63592ef::t_05756da7e6e0cd 31,107-122,134,168,175-176,182,184,197-198,217,223,240
+  s_454494c63592ef::t_0c3084ed8b69bc 18-23,435
+tests/test_verawood_reliability.py
+  s_454494c63592ef::t_05756da7e6e0cd 115
+  s_454494c63592ef::t_ddd1f00503c7f8 28
+  s_454494c63592ef::t_49c6e4dc22d1a1 27,29-36,173-174
+docs/verawood-validation.md
+  s_454494c63592ef::t_ddd1f00503c7f8 61
+  s_454494c63592ef::t_49c6e4dc22d1a1 1-60,62-95
+tests/test_panorama_datalake.py
+  s_454494c63592ef::t_05756da7e6e0cd 58-60,68-69,182-183
+  s_454494c63592ef::t_d37348119a4aac 218-244
+tests/test_mysql_datasource.py
+  s_454494c63592ef::t_4900a813680810 3,6,63-66,174,183,188,192,205,211,223,235,239,243,260,262,268,272
+README.md
+  s_454494c63592ef::t_49c6e4dc22d1a1 127-138
+tests/test_course_structures_datasource.py
+  s_454494c63592ef::t_49c6e4dc22d1a1 4-6,115-129,273,284-291,294-295,299-300
+panorama_elt/course_structures_datasource/course_structures_datasource.py
+  s_454494c63592ef::t_49c6e4dc22d1a1 119-120
+requirements.txt
+  s_454494c63592ef::t_49c6e4dc22d1a1 2
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "7fb3fab7c0817c00edffb2547ae776b5abf9eff5",
+  "prompts": {},
+  "humans": {
+    "h_67430f944e00e2": {
+      "author": "Andrés González <andres@aulasneo.com>"
+    }
+  },
+  "sessions": {
+    "s_454494c63592ef": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a23cce-22fe-7950-9eb3-93e84e977d2f",
+        "model": "gpt-6.2-astra"
+      },
+      "human_author": "Andrés González <andres@aulasneo.com>"
+    }
+  }
+}
