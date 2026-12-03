@@ -10,8 +10,9 @@ from panorama_elt.xls_datasource.xls_datasource import XLSDatasource
 
 def test_load_settings_round_trip(tmp_path):
     config = tmp_path / "settings.yaml"
-    config.write_text(yaml.safe_dump({"datalake": {"base_prefix": "p"}}))
-    assert panorama_elt.load_settings(str(config)) == {"datalake": {"base_prefix": "p"}}
+    settings = {"datalake": {"base_prefix": "p"}, "datasources": [{"name": "a", "type": "csv"}]}
+    config.write_text(yaml.safe_dump(settings))
+    assert panorama_elt.load_settings(str(config)) == settings
 
 
 def test_load_settings_missing_file_exits():
@@ -58,7 +59,7 @@ def _write_settings(tmp_path):
 def test_cli_requires_a_selector(patch_boto3, tmp_path):
     config = _write_settings(tmp_path)
     result = CliRunner().invoke(panorama_elt.cli, ["--settings", config, "extract-and-load"])
-    assert result.exit_code == 0
+    assert result.exit_code == 2
     assert "Either --all or --datasource or --table must be specified" in result.output
 
 
@@ -90,7 +91,7 @@ def test_cli_version(patch_boto3):
 def test_cli_commands_require_a_selector(patch_boto3, tmp_path, command):
     config = _write_settings(tmp_path)
     result = CliRunner().invoke(panorama_elt.cli, ["--settings", config, command])
-    assert result.exit_code == 0
+    assert result.exit_code == 2
     assert "Either --all or --datasource or --table must be specified" in result.output
 
 
@@ -98,7 +99,7 @@ def test_cli_command_rejects_all_with_tables(patch_boto3, tmp_path):
     config = _write_settings(tmp_path)
     result = CliRunner().invoke(
         panorama_elt.cli, ["--settings", config, "create-datalake-tables", "--all", "--tables", "x"])
-    assert result.exit_code == 0
+    assert result.exit_code == 2
     assert "--all and --table cannot be used together" in result.output
 
 
@@ -129,3 +130,57 @@ def test_cli_test_connections_end_to_end(patch_boto3, monkeypatch, tmp_path):
     assert "Athena: Ok" in result.output
     assert "Testing files..." in result.output
     assert "CSV: OK" in result.output
+
+
+@pytest.mark.parametrize("selector", [["--tables", "enrollments"], ["--all", "--datasource", "files"]])
+def test_cli_extracts_dynamically_named_csv(patch_boto3, tmp_path, selector):
+    config = tmp_path / "settings.yaml"
+    _write_settings(tmp_path)
+    settings = yaml.safe_load(config.read_text())
+    del settings["datasources"][0]["tables"]
+    config.write_text(yaml.safe_dump(settings))
+    result = CliRunner().invoke(panorama_elt.cli, ["--settings", str(config), "extract-and-load", *selector])
+    assert result.exit_code == 0, result.output
+    assert [upload for session in patch_boto3 for upload in session.s3.uploaded] == [
+        ("/data/enrollments.csv", "test-bucket", "panorama/enrollments//data/enrollments.csv"),
+    ]
+
+
+def test_dynamic_discovery_failure_allows_independent_csv_upload(patch_boto3, tmp_path, caplog):
+    config = tmp_path / "settings.yaml"
+    _write_settings(tmp_path)
+    settings = yaml.safe_load(config.read_text())
+    settings["datasources"].insert(0, {"type": "xls", "name": "broken", "location": str(tmp_path / "missing.xlsx")})
+    config.write_text(yaml.safe_dump(settings))
+    result = CliRunner().invoke(panorama_elt.cli, [
+        "--settings", str(config), "extract-and-load", "--tables", "enrollments,enrolments",
+    ])
+    assert result.exit_code == 1
+    assert "Unmatched requested tables: enrolments" in caplog.text
+    assert "broken:" in result.output
+    assert "missing.xlsx" in result.output
+    assert [upload for session in patch_boto3 for upload in session.s3.uploaded] == [
+        ("/data/enrollments.csv", "test-bucket", "panorama/enrollments//data/enrollments.csv"),
+    ]
+
+
+def test_cli_preserves_unexpected_worker_exception(monkeypatch, patch_boto3, tmp_path):
+    def broken_worker(*args, **kwargs):
+        raise KeyError("unexpected")
+
+    monkeypatch.setattr(panorama_elt, "_extract_and_load", broken_worker)
+    result = CliRunner().invoke(panorama_elt.cli, [
+        "--settings", _write_settings(tmp_path), "--debug", "extract-and-load", "--all",
+    ])
+    assert isinstance(result.exception, KeyError)
+
+
+def test_empty_partition_fields_rejected():
+    import click
+
+    with pytest.raises(click.ClickException, match="at least one field"):
+        panorama_elt.validate_settings({"datalake": {"base_prefix": "p"}, "datasources": [
+            {"name": "mysql", "type": "mysql", "tables": [
+                {"name": "data", "partitions": {"partition_fields": []}},
+            ]},
+        ]})

@@ -1,7 +1,12 @@
 """Tests for the Open edX course structures datasource logic."""
+import csv
 import types
+from pathlib import Path
+
+from pymongo.errors import AutoReconnect, ConnectionFailure
 
 import pymysql
+import pytest
 
 import panorama_elt.course_structures_datasource.course_structures_datasource as mod
 
@@ -26,8 +31,14 @@ class FakeCollection:
     def find(self, _query=None):
         return FakeFind(self._docs)
 
+    def find_one(self, *args):
+        return self._docs[0] if self._docs else None
+
 
 class FakeModulestore:
+    def find_one(self, *args):
+        return None
+
     def __init__(self, structures=None, active_versions=None, definitions=None):
         self.structures = FakeCollection(structures)
         self.active_versions = FakeCollection(active_versions)
@@ -58,6 +69,8 @@ def make_cs(monkeypatch, settings=None, mongodb=None, rows=None):
     mongodb = mongodb or FakeMongoDB()
 
     class FakeClient:
+        admin = types.SimpleNamespace(command=lambda *args: {'ok': 1})
+
         def __getitem__(self, _name):
             return mongodb
 
@@ -69,6 +82,26 @@ def make_cs(monkeypatch, settings=None, mongodb=None, rows=None):
     return mod.CourseStructuresDatasource(datalake=None, datasource_settings=settings)
 
 
+@pytest.mark.parametrize("host,configured,expected", [
+    ("mongo1", True, True),
+    ("mongo1", False, False),
+    ("mongo1:27017,mongo2:27017,mongo3:27017", True, False),
+    (["mongo1", "mongo2"], True, False),
+    ("mongodb://mongo1/?compressors=zlib,zstd", True, True),
+])
+def test_mongo_direct_connection(monkeypatch, host, configured, expected):
+    from unittest.mock import MagicMock
+
+    client = MagicMock()
+    monkeypatch.setattr(mod, "MongoClient", client)
+    mod.CourseStructuresDatasource(None, {
+        "mongodb_host": host,
+        "mongodb_direct_connection": configured,
+    })
+    assert client.call_args.kwargs["host"] == host
+    assert client.call_args.kwargs["directConnection"] is expected
+
+
 def test_get_tables(monkeypatch):
     ds = make_cs(monkeypatch)
     assert ds.get_tables() == ["course_structures"]
@@ -77,6 +110,21 @@ def test_get_tables(monkeypatch):
 def test_test_connections_ok(monkeypatch):
     ds = make_cs(monkeypatch)
     assert ds.test_connections() == {"MongoDB": "OK"}
+
+
+@pytest.mark.parametrize("error", [ConnectionFailure, AutoReconnect])
+@pytest.mark.parametrize("operation", ["ping", "read"])
+def test_connection_drop_returns_diagnostic(monkeypatch, operation, error):
+    ds = make_cs(monkeypatch)
+
+    def fail(*args):
+        raise error("connection dropped")
+
+    if operation == "ping":
+        monkeypatch.setattr(ds.client.admin, "command", fail)
+    else:
+        monkeypatch.setattr(ds.mongodb.modulestore, "find_one", fail)
+    assert ds.test_connections() == {"MongoDB": "connection dropped"}
 
 
 def test_get_structures_keys_by_id(monkeypatch):
@@ -175,15 +223,54 @@ def test_get_blocks_counts_problem_weight_from_definition(monkeypatch):
     assert blocks[problem_loc]["weight"] == 2
 
 
+@pytest.mark.parametrize('definitions', [
+    [], [{}], [{'fields': None}], [{'fields': {}}],
+    [{'fields': {'data': None}}], [{'fields': {'data': ''}}],
+])
+@pytest.mark.parametrize('orphaned', [False, True])
+def test_extract_warns_and_uploads_when_problem_data_missing(monkeypatch, caplog, definitions, orphaned):
+    course_id, structure = _course_structure()
+    problem = structure['blocks'][2]
+    problem['fields']['weight'] = None
+    problem['definition'] = '0' * 24
+    if orphaned:
+        structure['blocks'][0]['fields']['children'].remove(['problem', 'p1'])
+    # A valid problem after the incomplete one must still be extracted.
+    structure['blocks'].append({
+        'block_id': 'p2', 'block_type': 'problem',
+        'fields': {'display_name': 'Valid problem', 'weight': 3},
+    })
+    ds = make_cs(monkeypatch, mongodb=FakeMongoDB(FakeModulestore(definitions=definitions)))
+    ds.get_active_versions_mongodb = lambda: {course_id: {
+        'published_branch': 'BR1', 'org': 'edX', 'course': 'DemoX', 'run': '2024',
+    }}
+    ds.get_structures = lambda _: {'BR1': structure}
+    uploaded = []
+
+    def upload(**kwargs):
+        with open(kwargs['filename'], encoding='utf-8') as csv_file:
+            uploaded.extend(csv.DictReader(csv_file))
+
+    ds.datalake = types.SimpleNamespace(upload_table_from_file=upload)
+    ds.extract_and_load()
+
+    rows = {row['block_id']: row for row in uploaded}
+    assert rows['p1']['weight'] == ''
+    assert rows['p2']['weight'] == '3'
+    assert rows['p1']['parent'] == ('' if orphaned else course_id)
+    assert any(record.levelname == 'WARNING' and
+               'No data found in problem block-v1:edX+DemoX+2024+type@problem+block@p1' in record.message
+               for record in caplog.records)
+
+
 def test_get_blocks_skips_missing_structure(monkeypatch):
     ds = make_cs(monkeypatch)
     active_versions = {"course-v1:edX+DemoX+2024": {"published_branch": "BR_missing"}}
-    blocks = ds.get_blocks(course_structures={}, active_versions=active_versions)
-    assert blocks == {}
+    with pytest.raises(RuntimeError, match='Missing published structure'):
+        ds.get_blocks(course_structures={}, active_versions=active_versions)
 
 
-def test_extract_and_load_writes_and_uploads(monkeypatch, tmp_path):
-    monkeypatch.chdir(tmp_path)
+def test_extract_and_load_writes_and_uploads(monkeypatch):
     _course_id, structure = _course_structure()
     active_versions_doc = [{
         "versions": {"published-branch": "BR1"},
@@ -193,19 +280,24 @@ def test_extract_and_load_writes_and_uploads(monkeypatch, tmp_path):
     mongodb = FakeMongoDB(FakeModulestore(structures=structures, active_versions=active_versions_doc))
 
     uploads = []
-    ds = make_cs(monkeypatch, mongodb=mongodb)
-    ds.datalake = types.SimpleNamespace(
-        upload_table_from_file=lambda **kwargs: uploads.append(kwargs))
 
+    def upload(filename, **kwargs):
+        path = Path(filename)
+        assert path.name == 'course_structures.csv'
+        assert path.is_file()
+        uploads.append((path, kwargs))
+
+    ds = make_cs(monkeypatch, mongodb=mongodb)
+    ds.datalake = types.SimpleNamespace(upload_table_from_file=upload)
     ds.extract_and_load()
 
-    assert uploads == [{
-        "filename": "course_structures.csv",
+    (path, kwargs), = uploads
+    assert kwargs == {
+        "s3_filename": "course_structures.csv",
         "table": "course_structures",
         "update_partitions": True,
-    }]
-    # the temporary csv is cleaned up after upload
-    assert not (tmp_path / "course_structures.csv").exists()
+    }
+    assert not path.parent.exists()
 
 
 def test_extract_and_load_skips_unselected_table(monkeypatch):

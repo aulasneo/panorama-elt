@@ -1,5 +1,11 @@
 # Change log
 
+## Unreleased
+
+Support comma-separated MongoDB hosts in MONGODB_HOST.
+
+[Verawood upgrade and validation record](docs/verawood-validation.md)
+
 ## Version 1.0.1 (2026-07-08)
 
 feat: run resiliently if a table does not exist

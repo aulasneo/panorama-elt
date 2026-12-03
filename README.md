@@ -124,6 +124,18 @@ For Open edX usage, you will have to set the following variables:
 - mongodb_password
 - mongodb_database
 
+Set `mongodb_host` to one host or a comma-separated list of replica-set members.
+Topology discovery is enabled by default. For a single-endpoint development tunnel,
+set `mongodb_direct_connection: true`. Multiple hosts always use discovery.
+
+If the driver reports that wire version 8 is below the required version 9,
+rebuild and redeploy the extractor image with the PyMongo 4.17.x lockfile for
+MongoDB 4.2 compatibility.
+
+Missing published structures, roots or children fail the course snapshot before
+upload. When a problem needs a weight from a missing definition or empty definition
+data, the extractor logs a warning, leaves the weight unset and continues the upload.
+
 #### Datalake configuration
 
 - panorama_raw_data_bucket: destination bucket to store the datalake files

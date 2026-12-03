@@ -6,7 +6,7 @@ versions of each course. The table will be saved as a csv file and uploaded to S
 import csv
 import os
 import re
-import sys
+import tempfile
 
 import bson
 import pymysql
@@ -29,28 +29,37 @@ class CourseStructuresDatasource:
     ):
 
         self.datalake = datalake
+        self.closed = False
         mongodb_username = datasource_settings.get('mongodb_username')
         mongodb_password = datasource_settings.get('mongodb_password')
         mongodb_host = datasource_settings.get('mongodb_host', '127.0.0.1')
         self.mongodb_database = datasource_settings.get('mongodb_database', 'edxapp')
 
         # Create a connection using MongoClient.
-        log.debug("Connecting to mongo. Host: {} username: {} password: {}, db: {}".format(
-            mongodb_host, mongodb_username, mongodb_password, self.mongodb_database))
+        log.debug("Connecting to MongoDB database %s", self.mongodb_database)
 
         try:
+            hosts = [mongodb_host] if isinstance(mongodb_host, str) else mongodb_host or []
+            direct_connection = datasource_settings.get('mongodb_direct_connection', False)
+            if len(hosts) == 1:
+                # A URI can also contain commas in credentials, paths or query options.
+                authority = hosts[0].split('://', 1)[-1].split('/', 1)[0].split('?', 1)[0]
+                if ',' in authority.rsplit('@', 1)[-1]:
+                    direct_connection = False
+            else:
+                direct_connection = False
             self.client = MongoClient(
                     host=mongodb_host,
                     username=mongodb_username,
                     password=mongodb_password,
                     authSource=self.mongodb_database,
                     readPreference='secondaryPreferred',
-                    directConnection=True
+                    directConnection=direct_connection,
+                    serverSelectionTimeoutMS=10000,
                     )
             self.mongodb = self.client[self.mongodb_database]
         except pymongo.errors.ConfigurationError as e:
-            log.error(e)
-            sys.exit(1)
+            raise RuntimeError('Invalid MongoDB connection configuration') from e
 
         # With split mongo, the active versions are stored in a mysql table
         if datasource_settings.get('mysql_host'):
@@ -62,8 +71,7 @@ class CourseStructuresDatasource:
             mysql_host = datasource_settings.get('mysql_host', '127.0.0.1')
             mysql_database = datasource_settings.get('mysql_database', 'edxapp')
 
-            log.debug(f"Connecting MySQL: host: {mysql_host}:{mysql_port}, db: {mysql_database}, "
-                      f"user: {mysql_username} password: {mysql_password}")
+            log.debug("Connecting to MySQL database %s", mysql_database)
 
             try:
                 conn = pymysql.connect(
@@ -73,14 +81,26 @@ class CourseStructuresDatasource:
                     passwd=mysql_password,
                     db=mysql_database
                 )
+                self.conn = conn
                 self.cur = conn.cursor()
 
             except pymysql.err.OperationalError as e:
-                log.error(e)
-                sys.exit(1)
+                self.client.close()
+                raise RuntimeError('Unable to connect to MySQL course index') from e
         else:
             log.info("MySQL host not defined. Using MongoDB to get active versions")
             self.use_split_mongo_active_versions = False
+
+    def close(self):
+        """Close both database clients."""
+        if not self.closed:
+            self.closed = True
+            self.client.close()
+            if self.use_split_mongo_active_versions:
+                try:
+                    self.cur.close()
+                finally:
+                    self.conn.close()
 
     def test_connections(self) -> dict:
         """
@@ -89,13 +109,15 @@ class CourseStructuresDatasource:
         """
 
         try:
+            self.client.admin.command('ping')
             modulestore = self.mongodb.get_collection('modulestore')
+            modulestore.find_one({}, {'_id': 1})
             if modulestore is not None:
                 results = {'MongoDB': 'OK'}
             else:
                 results = {'MongoDB': 'Modulestore collection not found in db {}'.format(self.mongodb_database)}
-        except pymongo.errors.ServerSelectionTimeoutError as e:
-            results = {'MongoDB': e.args[0]}
+        except pymongo.errors.ConnectionFailure as e:
+            results = {'MongoDB': str(e)}
         except pymongo.errors.ConfigurationError as e:
             results = {'MongoDB': e}
         except pymongo.errors.OperationFailure as e:
@@ -192,7 +214,7 @@ class CourseStructuresDatasource:
                     log.error("No published_branch information found in record {}".format(record))
         except pymongo.errors.OperationFailure as e:
             log.error("Error accessing MongoDB: {}".format(e))
-            return None
+            raise
 
         log.info("{} active versions found".format(len(active_versions)))
         return active_versions
@@ -292,7 +314,7 @@ class CourseStructuresDatasource:
 
             if not structure:
                 log.error(f"No course structure found for published branch {course_block_id} of course {course_id}")
-                continue
+                raise RuntimeError(f'Missing published structure for {course_id}')
 
             # The active_version dict only has information of the course id. This info is not in the structure element
             organization = active_version.get('org')
@@ -321,9 +343,9 @@ class CourseStructuresDatasource:
                 if block_type == 'problem':
                     weight = fields.get('weight')
 
-                    if not weight:
+                    if weight is None:
                         definition_id = bson.objectid.ObjectId(block.get('definition'))
-                        definition = self.mongodb.modulestore.definitions.find({'_id': {'$eq': definition_id}})[0]
+                        definition = self.mongodb.modulestore.definitions.find_one({'_id': definition_id})
 
                         response_tags = [
                             '<choiceresponse',
@@ -345,7 +367,7 @@ class CourseStructuresDatasource:
                         pattern = '|'.join(response_tags)
 
                         # data is the XML definition of the problem.
-                        data = definition['fields'].get('data')
+                        data = ((definition or {}).get('fields') or {}).get('data')
 
                         if data:
 
@@ -354,7 +376,9 @@ class CourseStructuresDatasource:
                             if not weight:
                                 log.warning(f"No response tag found in problem {module_location}")
                         else:
-                            log.warning(f"No data found in problem {module_location}")
+                            # Orphaned blocks can lack a definition. Keep their metadata
+                            # and leave the unknown weight empty in the exported CSV.
+                            log.warning("No data found in problem %s; leaving weight unset", module_location)
                 else:
                     # Other blocks than problem don't have a weight
                     weight = ''
@@ -378,7 +402,7 @@ class CourseStructuresDatasource:
 
             # After checking all the blocks, there should be one for the course root
             if course_id not in blocks:
-                log.error("No course block found in course {}".format(course_block_id))
+                raise RuntimeError("No course block found in course {}".format(course_block_id))
             else:
                 # Starting with the root block of the course, we fill the tree with the parent branch information
                 self.fill_parents(blocks=blocks, block_id=course_id)
@@ -400,8 +424,7 @@ class CourseStructuresDatasource:
 
         block = blocks.get(block_id)
         if not block:
-            log.error("No block id {} found".format(block_id))
-            return
+            raise RuntimeError("No block id {} found".format(block_id))
 
         # Course blocks don't have a parent. All the rest do.
         if parent_block_id:
@@ -471,7 +494,12 @@ class CourseStructuresDatasource:
 
         fields = self.get_fields(table="course_structures")
 
-        with open(FILENAME, 'w', encoding='utf-8') as f:
+        with tempfile.TemporaryDirectory(prefix='panorama-course-') as directory:
+            self._save_blocks(blocks, fields, os.path.join(directory, FILENAME))
+
+    def _save_blocks(self, blocks, fields, filename):
+        """Publish only a fully validated snapshot, cleaning local files on errors."""
+        with open(filename, 'w', encoding='utf-8') as f:
             csv_writer = csv.writer(f)
             csv_writer.writerow([f.get('name') for f in fields])
 
@@ -496,8 +524,7 @@ class CourseStructuresDatasource:
                 ]
                 csv_writer.writerow(row)
 
-        self.datalake.upload_table_from_file(filename=FILENAME, table='course_structures', update_partitions=True)
-
-        os.remove(FILENAME)
+        self.datalake.upload_table_from_file(filename=filename, table='course_structures',
+                                             s3_filename=FILENAME, update_partitions=True)
 
         log.debug("Process completed")
