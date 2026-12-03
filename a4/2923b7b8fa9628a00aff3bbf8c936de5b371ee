@@ -1,0 +1,24 @@
+CHANGELOG.md
+  s_210d3ff8710bd3::t_fbb9fd9454a78b 3
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "a42923b7b8fa9628a00aff3bbf8c936de5b371ee",
+  "prompts": {},
+  "humans": {
+    "h_67430f944e00e2": {
+      "author": "Andrés González <andres@aulasneo.com>"
+    }
+  },
+  "sessions": {
+    "s_210d3ff8710bd3": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a23cd9-e12b-7f60-9ec9-4dbc0c13b139",
+        "model": "unknown"
+      },
+      "human_author": "Andrés González <andres@aulasneo.com>"
+    }
+  }
+}
