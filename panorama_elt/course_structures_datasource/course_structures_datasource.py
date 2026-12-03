@@ -116,8 +116,8 @@ class CourseStructuresDatasource:
                 results = {'MongoDB': 'OK'}
             else:
                 results = {'MongoDB': 'Modulestore collection not found in db {}'.format(self.mongodb_database)}
-        except pymongo.errors.ServerSelectionTimeoutError as e:
-            results = {'MongoDB': e.args[0]}
+        except pymongo.errors.ConnectionFailure as e:
+            results = {'MongoDB': str(e)}
         except pymongo.errors.ConfigurationError as e:
             results = {'MongoDB': e}
         except pymongo.errors.OperationFailure as e:

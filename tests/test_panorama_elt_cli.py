@@ -130,3 +130,37 @@ def test_cli_test_connections_end_to_end(patch_boto3, monkeypatch, tmp_path):
     assert "Athena: Ok" in result.output
     assert "Testing files..." in result.output
     assert "CSV: OK" in result.output
+
+
+@pytest.mark.parametrize("selector", [["--tables", "enrollments"], ["--all", "--datasource", "files"]])
+def test_cli_extracts_dynamically_named_csv(patch_boto3, tmp_path, selector):
+    config = tmp_path / "settings.yaml"
+    _write_settings(tmp_path)
+    settings = yaml.safe_load(config.read_text())
+    del settings["datasources"][0]["tables"]
+    config.write_text(yaml.safe_dump(settings))
+    result = CliRunner().invoke(panorama_elt.cli, ["--settings", str(config), "extract-and-load", *selector])
+    assert result.exit_code == 0, result.output
+    assert any(session.s3.uploaded for session in patch_boto3)
+
+
+def test_cli_preserves_unexpected_worker_exception(monkeypatch, patch_boto3, tmp_path):
+    def broken_worker(*args, **kwargs):
+        raise KeyError("unexpected")
+
+    monkeypatch.setattr(panorama_elt, "_extract_and_load", broken_worker)
+    result = CliRunner().invoke(panorama_elt.cli, [
+        "--settings", _write_settings(tmp_path), "--debug", "extract-and-load", "--all",
+    ])
+    assert isinstance(result.exception, KeyError)
+
+
+def test_empty_partition_fields_rejected():
+    import click
+
+    with pytest.raises(click.ClickException, match="at least one field"):
+        panorama_elt.validate_settings({"datalake": {}, "datasources": [
+            {"name": "mysql", "type": "mysql", "tables": [
+                {"name": "data", "partitions": {"partition_fields": []}},
+            ]},
+        ]})

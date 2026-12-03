@@ -83,17 +83,15 @@ class XLSDatasource:
             return self.table_fields.get(table)
 
         workbook = openpyxl.load_workbook(self.location, read_only=True)
-        sheet = workbook[table]
         fields = []
-
-        colnum = 1
-        value = sheet.cell(row=1, column=1).value
-        while value:
-            fields.append(value)
-            colnum += 1
-            value = sheet.cell(row=1, column=colnum).value
-
-        workbook.close()
+        try:
+            header = next(workbook[table].iter_rows(max_row=1, values_only=True), ())
+            for value in header:
+                if not value:
+                    break
+                fields.append(value)
+        finally:
+            workbook.close()
 
         log.debug("Fields in table: {}".format(fields))
 

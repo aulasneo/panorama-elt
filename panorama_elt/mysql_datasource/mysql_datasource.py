@@ -5,6 +5,7 @@ Data can be partitioned by a list of base partitions and a set of fields.
 
 """
 import datetime
+import logging
 import os
 import csv
 import re
@@ -54,10 +55,10 @@ def save_rows(filename: str, fields: list, rows: iter) -> None:
 
 
 def identifier(value):
-    """Quote a configured SQL identifier, rejecting expressions."""
-    if not isinstance(value, str) or not re.fullmatch(r'[A-Za-z_][A-Za-z0-9_]*', value):
+    """Quote a MySQL identifier for a parameterized PyMySQL query."""
+    if not isinstance(value, str) or not value or '\0' in value:
         raise ValueError(f'Invalid SQL identifier: {value!r}')
-    return f'`{value}`'
+    return '`' + value.replace('`', '``').replace('%', '%%') + '`'
 
 
 class MySQLDatasource:
@@ -364,6 +365,6 @@ class MySQLDatasource:
                 self._extract_and_load_table(table=table, force=force)
             except Exception as e:  # Finish independent tables, then report an incomplete run.
                 failures.append(f'{table}: {e}')
-                log.error("Skipping table '{}' after MySQL error: {}".format(table, e))
+                log.error("Extraction failed for table %r: %s", table, e, exc_info=log.isEnabledFor(logging.DEBUG))
         if failures:
             raise RuntimeError('Incomplete extraction: ' + '; '.join(failures))

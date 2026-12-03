@@ -55,9 +55,9 @@ def test_update_partitions_builds_alter_table_query(make_datalake):
 
     assert len(queries) == 1
     query = queries[0]
-    assert "ALTER TABLE panorama_raw_enrollments ADD IF NOT EXISTS PARTITION" in query
-    assert "lms = 'example.com'" in query
-    assert "org = 'edX'" in query
+    assert "ALTER TABLE `panorama_raw_enrollments` ADD IF NOT EXISTS PARTITION" in query
+    assert "`lms` = 'example.com'" in query
+    assert "`org` = 'edX'" in query
     assert "s3://test-bucket/panorama/enrollments/lms=example.com/org=edX/" in query
 
 
@@ -65,8 +65,8 @@ def test_update_partitions_uses_explicit_table_name(make_datalake):
     datalake, queries = make_datalake({
         "base_partitions": [{"name": "lms", "value": "example.com"}],
     })
-    datalake.update_partitions(table="enrollments", datalake_table_name="custom_table")
-    assert "ALTER TABLE custom_table" in queries[0]
+    datalake.update_partitions(table="enrollments", datalake_table_name="2026_enrollments")
+    assert "ALTER TABLE `2026_enrollments`" in queries[0]
 
 
 def test_upload_table_from_file_builds_key_and_uploads(make_datalake):
@@ -179,6 +179,8 @@ def test_drop_table_and_view(make_datalake):
     ("DATETIME", 'TRY("date_parse"("n"'),
     ("JSON", 'NULLIF("n"'),
     ("VARCHAR", 'NULLIF("n"'),
+    ("TIMESTAMP WITH TIME ZONE", 'TRY_CAST("n" AS TIMESTAMP WITH TIME ZONE) "n"'),
+    ("ARRAY(BIGINT)", 'TRY_CAST("n" AS ARRAY(BIGINT)) "n"'),
     ("CUSTOMTYPE", 'TRY_CAST("n" AS CUSTOMTYPE) "n"'),
 ])
 def test_create_table_view_type_mapping(make_datalake, mysql_type, expected):
@@ -213,3 +215,30 @@ def test_get_athena_executions_counts_states(make_datalake, monkeypatch):
 
     results = datalake.get_athena_executions(max_iter=3)
     assert results == {"SUCCEEDED": 2}
+
+
+def test_connection_check_reports_missing_configuration(make_datalake):
+    datalake, _ = make_datalake({"datalake_workgroup": None}, capture_queries=False)
+    result = datalake.test_connections()
+    assert result == {"S3": "OK", "Athena": "Datalake database and workgroup are required for Athena queries"}
+
+
+def test_connection_check_reports_query_failure(make_datalake):
+    datalake, _ = make_datalake(capture_queries=False)
+    datalake.athena.get_query_execution = lambda **_: {
+        "QueryExecution": {"Status": {"State": "FAILED", "StateChangeReason": "permission denied"}}
+    }
+    result = datalake.test_connections()
+    assert result["S3"] == "OK"
+    assert "exec-1: permission denied" in result["Athena"]
+
+
+def test_only_failed_executions_appear_in_error(make_datalake):
+    datalake, _ = make_datalake(capture_queries=False)
+    datalake.executions = [{"QueryExecutionId": "good"}, {"QueryExecutionId": "bad"}]
+    datalake.get_athena_query_execution = lambda execution: (
+        "FAILED" if execution["QueryExecutionId"] == "bad" else "SUCCEEDED"
+    )
+    with pytest.raises(RuntimeError, match="bad") as error:
+        datalake.get_athena_executions()
+    assert "good" not in str(error.value)

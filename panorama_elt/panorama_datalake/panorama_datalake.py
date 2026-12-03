@@ -15,6 +15,12 @@ from botocore.config import Config
 from panorama_elt.panorama_logger.setup_logger import log
 
 
+# Keep configured cast targets within the type portion of the generated expression.
+SCALAR_TYPE = r'[A-Z]+(?:\(\d+(?:,\s*\d+)?\))?'
+ZONED_TIME_TYPE = r'(?:TIME|TIMESTAMP)(?:\(\d+\))? WITH TIME ZONE'
+VIEW_FIELD_TYPE = re.compile(rf'{SCALAR_TYPE}|{ZONED_TIME_TYPE}|ARRAY\((?:{SCALAR_TYPE}|{ZONED_TIME_TYPE})\)')
+
+
 def partition_value(value):
     """Normalize partition scalars while retaining existing string paths."""
     return '__HIVE_DEFAULT_PARTITION__' if value is None else str(value)
@@ -22,7 +28,7 @@ def partition_value(value):
 
 def identifier(value):
     """Only allow configured identifier names, never SQL expressions."""
-    if not isinstance(value, str) or not re.fullmatch(r'[A-Za-z_][A-Za-z0-9_]*', value):
+    if not isinstance(value, str) or not re.fullmatch(r'[A-Za-z0-9_]+', value):
         raise ValueError(f'Invalid SQL identifier: {value!r}')
     return value
 
@@ -98,27 +104,22 @@ class PanoramaDatalake:
             results['S3'] = e.response.get('Error')
 
         # Test Athena
-        query = "SHOW DATABASES"
-        self.query_athena(query)
-        result = self.get_athena_executions()
-
-        if 'SUCCEEDED' in result and result.get('SUCCEEDED') == 1:
-            try:
-                r = self.athena.get_query_results(QueryExecutionId=self.executions[0]['QueryExecutionId'])
-
-                rows = [row.get('Data') for row in r['ResultSet']['Rows']]
-
-                db_list = [x[0]['VarCharValue'] for x in rows]
-                if self.datalake_db in db_list:
-                    results['Athena'] = 'Ok'
-                else:
-                    results['Athena'] = "Datalake database {} not found. Available databases: {}".format(
-                        self.datalake_db, db_list)
-            except ClientError as e:
-                log.error(e)
-                sys.exit(1)
-        else:
-            results['Athena'] = result
+        try:
+            self.query_athena("SHOW DATABASES")
+            execution = self.executions[-1]
+            self.get_athena_executions(executions=[execution])
+            response = self.athena.get_query_results(QueryExecutionId=execution['QueryExecutionId'])
+            rows = response['ResultSet']['Rows']
+            db_list = [row['Data'][0]['VarCharValue'] for row in rows]
+            if self.datalake_db in db_list:
+                results['Athena'] = 'Ok'
+            else:
+                results['Athena'] = "Datalake database {} not found. Available databases: {}".format(
+                    self.datalake_db, db_list)
+        except (ValueError, RuntimeError) as e:
+            results['Athena'] = str(e)
+        except ClientError as e:
+            results['Athena'] = e.response.get('Error')
 
         return results
 
@@ -130,8 +131,7 @@ class PanoramaDatalake:
         """
 
         if not self.datalake_db or not self.datalake_workgroup:
-            log.warning("Datalake db or workgroup not configured. Skipping datalake update.")
-            raise ValueError('Datalake database and workgroup are required for partition updates')
+            raise ValueError('Datalake database and workgroup are required for Athena queries')
 
         crt = str(uuid4())
         log.debug("Executing {}".format(query))
@@ -165,20 +165,23 @@ class PanoramaDatalake:
             log.error(e)
             raise
 
-    def get_athena_executions(self, max_iter: int = 20):
+    def get_athena_executions(self, max_iter: int = 20, executions=None):
         """
         Show the results of all athena executions
         :return: None
         """
         if max_iter < 1:
             raise ValueError('Athena polling requires at least one attempt')
+        if executions is None:
+            executions = self.executions
         results = {}
         i = max_iter
         while ('RUNNING' in results or 'QUEUED' in results or i == max_iter) and i > 0:
             results = {}
             i -= 1
-            for execution in self.executions:
+            for execution in executions:
                 result = self.get_athena_query_execution(execution)
+                execution['State'] = result
                 if result not in results:
                     results[result] = 1
                 else:
@@ -191,8 +194,8 @@ class PanoramaDatalake:
         unsuccessful = {state: count for state, count in results.items() if state != 'SUCCEEDED'}
         if unsuccessful:
             reasons = '; '.join(f"{item['QueryExecutionId']}: {item.get('StateChangeReason', '')}"
-                                for item in self.executions)
-            raise RuntimeError(f'Athena queries incomplete after {max_iter} polls: {unsuccessful}; {reasons}')
+                                for item in executions if item['State'] != 'SUCCEEDED')
+            raise RuntimeError(f'Athena queries incomplete after {max_iter - i} polls: {unsuccessful}; {reasons}')
         return results
 
     def update_partitions(self, table, field_partitions: iter = None, datalake_table_name: str = None):
@@ -211,13 +214,13 @@ class PanoramaDatalake:
         if self.base_partitions:
             for partition_field, value in self.base_partitions.items():
                 value = partition_value(value)
-                partitions.append("{} = '{}'".format(identifier(partition_field), value.replace("'", "''")))
+                partitions.append("`{}` = '{}'".format(identifier(partition_field), value.replace("'", "''")))
                 partitions_uri.append("{}={}".format(partition_field, urllib.parse.quote(value)))
 
         if field_partitions:
             for partition_field, value in field_partitions.items():
                 value = partition_value(value)
-                partitions.append("{} = '{}'".format(identifier(partition_field), value.replace("'", "''")))
+                partitions.append("`{}` = '{}'".format(identifier(partition_field), value.replace("'", "''")))
                 partitions_uri.append("{}={}".format(partition_field, urllib.parse.quote(value)))
 
         partitions_clause = ','.join(partitions)
@@ -234,7 +237,7 @@ class PanoramaDatalake:
                 table, datalake_table_name))
 
         log.info("Updating partitions of {}".format(datalake_table_name))
-        query = "ALTER TABLE {} ADD IF NOT EXISTS PARTITION ({}) LOCATION '{}'".format(
+        query = "ALTER TABLE `{}` ADD IF NOT EXISTS PARTITION ({}) LOCATION '{}'".format(
             identifier(datalake_table_name),
             partitions_clause,
             location.replace("'", "''")
@@ -429,7 +432,7 @@ class PanoramaDatalake:
         for field in fields:
             identifier(field.get('name'))
             field_type = field.get('type').upper()
-            if not re.fullmatch(r'[A-Z]+(?:\(\d+(?:,\s*\d+)?\))?', field_type):
+            if not VIEW_FIELD_TYPE.fullmatch(field_type):
                 raise ValueError(f'Invalid field type: {field_type}')
 
             # Numeric types

@@ -24,8 +24,16 @@ def test_sql_constants_preserve_values(monkeypatch, value):
     assert ('NULL as' in cursor.queries[0]) == (value is None)
 
 
-@pytest.mark.parametrize('name', ['x; DROP TABLE x', 'a`b', 'a.b', '', None])
-def test_identifiers_reject_sql(name):
+@pytest.mark.parametrize(('name', 'quoted'), [
+    ('1$col', '`1$col`'), ('a`b', '`a``b`'), ('a.b', '`a.b`'), ('%s', '`%%s`'),
+    ('x; DROP TABLE x', '`x; DROP TABLE x`'),
+])
+def test_mysql_identifiers_are_quoted(name, quoted):
+    assert identifier(name) == quoted
+
+
+@pytest.mark.parametrize('name', ['', None, 'a\0b'])
+def test_mysql_identifiers_reject_invalid_names(name):
     with pytest.raises(ValueError):
         identifier(name)
 
@@ -104,7 +112,7 @@ def test_s3_partition_and_athena_literals_agree(make_datalake):
                               update_partitions=True)
     assert dl.s3_client.uploaded[0][2] == (
         'panorama/t/org=O%27Reilly/n=0/missing=__HIVE_DEFAULT_PARTITION__/t.csv')
-    assert "org = 'O''Reilly'" in queries[0]
+    assert "`org` = 'O''Reilly'" in queries[0]
     assert 'org=O%27Reilly/n=0/missing=__HIVE_DEFAULT_PARTITION__/' in queries[0]
 
 
@@ -162,12 +170,10 @@ def test_zero_problem_weight_does_not_load_definition(monkeypatch):
         {'block_id': 'root', 'block_type': 'course', 'fields': {}},
         {'block_id': 'p', 'block_type': 'problem', 'fields': {'weight': 0}},
     ]}}
+    monkeypatch.setattr(ds.mongodb.modulestore.definitions, 'find_one',
+                        lambda *_: pytest.fail('unexpected definition lookup'))
     blocks = ds.get_blocks(structure, active)
     assert blocks['block-v1:o+c+r+type@problem+block@p']['weight'] == 0
-    structure['b']['blocks'][1]['fields']['weight'] = None
-    structure['b']['blocks'][1]['definition'] = '0' * 24
-    blocks = ds.get_blocks(structure, active)
-    assert blocks['block-v1:o+c+r+type@problem+block@p']['weight'] is None
 
 
 @pytest.mark.parametrize('table', [

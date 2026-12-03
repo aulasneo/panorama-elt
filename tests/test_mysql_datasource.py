@@ -1,7 +1,9 @@
 """Tests for the MySQL datasource: CSV serialisation and cursor-driven queries."""
 import datetime
+import tempfile
 import types
 from pathlib import Path
+from unittest.mock import ANY
 
 import pymysql
 import pytest
@@ -58,11 +60,10 @@ class FakeDatalake:
         self.uploads = []
 
     def upload_table_from_file(self, **kwargs):
-        assert Path(kwargs['filename']).is_file()
-        # Preserve assertions on consumer filenames while local files are isolated.
-        kwargs['filename'] = kwargs['table'] + '.csv'
-        if kwargs.get('s3_filename') == kwargs['table'] + '.csv':
-            kwargs.pop('s3_filename')
+        path = Path(kwargs['filename'])
+        assert path.is_file()
+        assert path.name == 'export.csv'
+        assert path.parent.parent == Path(tempfile.gettempdir())
         self.uploads.append(kwargs)
 
 
@@ -170,7 +171,7 @@ def test_test_connections(monkeypatch):
 
 
 def test_extract_and_load_without_partitions(monkeypatch, tmp_path):
-    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr(tempfile, "tempdir", str(tmp_path))
     settings = {"tables": [{"name": "users", "fields": [{"name": "id"}, {"name": "email"}]}]}
     # one fetchall result for the get_rows call
     cursor = FakeCursor(results=[[(1, "a@x.com"), (2, "b@x.com")]])
@@ -179,16 +180,16 @@ def test_extract_and_load_without_partitions(monkeypatch, tmp_path):
     ds.extract_and_load()
 
     assert ds.datalake.uploads == [{
-        "filename": "users.csv",
+        "filename": ANY, "s3_filename": "users.csv",
         "table": "users",
         "update_partitions": True,
     }]
     # the temporary csv is cleaned up after upload
-    assert not (tmp_path / "users.csv").exists()
+    assert list(tmp_path.iterdir()) == []
 
 
 def test_extract_and_load_uses_configured_s3_table(monkeypatch, tmp_path):
-    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr(tempfile, "tempdir", str(tmp_path))
     settings = {"tables": [{
         "name": "mdl_course",
         "datalake_s3_table": "course",
@@ -201,13 +202,13 @@ def test_extract_and_load_uses_configured_s3_table(monkeypatch, tmp_path):
 
     assert "from `mdl_course`" in cursor.queries[0]
     assert ds.datalake.uploads == [{
-        "filename": "mdl_course.csv",
+        "filename": ANY,
         "table": "mdl_course",
         "update_partitions": True,
         "s3_table": "course",
         "s3_filename": "course.csv",
     }]
-    assert not (tmp_path / "mdl_course.csv").exists()
+    assert list(tmp_path.iterdir()) == []
 
 
 def test_extract_and_load_skips_unselected_tables(monkeypatch):
@@ -219,7 +220,7 @@ def test_extract_and_load_skips_unselected_tables(monkeypatch):
 
 
 def test_extract_and_load_logs_mysql_errors_and_continues(monkeypatch, tmp_path):
-    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr(tempfile, "tempdir", str(tmp_path))
     settings = {"tables": [
         {"name": "missing", "fields": [{"name": "id"}]},
         {"name": "users", "fields": [{"name": "id"}, {"name": "email"}]},
@@ -231,16 +232,15 @@ def test_extract_and_load_logs_mysql_errors_and_continues(monkeypatch, tmp_path)
         ds.extract_and_load()
 
     assert ds.datalake.uploads == [{
-        "filename": "users.csv",
+        "filename": ANY, "s3_filename": "users.csv",
         "table": "users",
         "update_partitions": True,
     }]
-    assert not (tmp_path / "missing.csv").exists()
-    assert not (tmp_path / "users.csv").exists()
+    assert list(tmp_path.iterdir()) == []
 
 
 def test_extract_and_load_with_partitions(monkeypatch, tmp_path):
-    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr(tempfile, "tempdir", str(tmp_path))
     settings = {"tables": [{
         "name": "events",
         "fields": [{"name": "id"}, {"name": "org"}, {"name": "created"}],
@@ -257,19 +257,19 @@ def test_extract_and_load_with_partitions(monkeypatch, tmp_path):
     ds.extract_and_load()
 
     assert ds.datalake.uploads == [
-        {"filename": "events.csv", "table": "events",
+        {"filename": ANY, "s3_filename": "events.csv", "table": "events",
          "field_partitions": {"org": "edX"}, "update_partitions": True},
-        {"filename": "events.csv", "table": "events",
+        {"filename": ANY, "s3_filename": "events.csv", "table": "events",
          "field_partitions": {"org": "mit"}, "update_partitions": True},
     ]
     # the incremental query uses the configured interval on the timestamp field
     assert any("`created` >= date_sub(now(), interval 1 day)" in q for q in cursor.queries)
     # the per-partition csv is cleaned up after each upload
-    assert not (tmp_path / "events.csv").exists()
+    assert list(tmp_path.iterdir()) == []
 
 
 def test_extract_and_load_with_partitions_force_does_full_dump(monkeypatch, tmp_path):
-    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr(tempfile, "tempdir", str(tmp_path))
     settings = {"tables": [{
         "name": "events",
         "fields": [{"name": "id"}, {"name": "org"}],

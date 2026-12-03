@@ -1,6 +1,9 @@
 """Tests for the Open edX course structures datasource logic."""
 import csv
 import types
+from pathlib import Path
+
+from pymongo.errors import AutoReconnect, ConnectionFailure
 
 import pymysql
 import pytest
@@ -107,6 +110,21 @@ def test_get_tables(monkeypatch):
 def test_test_connections_ok(monkeypatch):
     ds = make_cs(monkeypatch)
     assert ds.test_connections() == {"MongoDB": "OK"}
+
+
+@pytest.mark.parametrize("error", [ConnectionFailure, AutoReconnect])
+@pytest.mark.parametrize("operation", ["ping", "read"])
+def test_connection_drop_returns_diagnostic(monkeypatch, operation, error):
+    ds = make_cs(monkeypatch)
+
+    def fail(*args):
+        raise error("connection dropped")
+
+    if operation == "ping":
+        monkeypatch.setattr(ds.client.admin, "command", fail)
+    else:
+        monkeypatch.setattr(ds.mongodb.modulestore, "find_one", fail)
+    assert ds.test_connections() == {"MongoDB": "connection dropped"}
 
 
 def test_get_structures_keys_by_id(monkeypatch):
@@ -252,8 +270,7 @@ def test_get_blocks_skips_missing_structure(monkeypatch):
         ds.get_blocks(course_structures={}, active_versions=active_versions)
 
 
-def test_extract_and_load_writes_and_uploads(monkeypatch, tmp_path):
-    monkeypatch.chdir(tmp_path)
+def test_extract_and_load_writes_and_uploads(monkeypatch):
     _course_id, structure = _course_structure()
     active_versions_doc = [{
         "versions": {"published-branch": "BR1"},
@@ -263,20 +280,24 @@ def test_extract_and_load_writes_and_uploads(monkeypatch, tmp_path):
     mongodb = FakeMongoDB(FakeModulestore(structures=structures, active_versions=active_versions_doc))
 
     uploads = []
-    ds = make_cs(monkeypatch, mongodb=mongodb)
-    ds.datalake = types.SimpleNamespace(
-        upload_table_from_file=lambda **kwargs: uploads.append(kwargs))
 
+    def upload(filename, **kwargs):
+        path = Path(filename)
+        assert path.name == 'course_structures.csv'
+        assert path.is_file()
+        uploads.append((path, kwargs))
+
+    ds = make_cs(monkeypatch, mongodb=mongodb)
+    ds.datalake = types.SimpleNamespace(upload_table_from_file=upload)
     ds.extract_and_load()
 
-    assert uploads == [{
-        "filename": uploads[0]['filename'],
+    (path, kwargs), = uploads
+    assert kwargs == {
         "s3_filename": "course_structures.csv",
         "table": "course_structures",
         "update_partitions": True,
-    }]
-    # the temporary csv is cleaned up after upload
-    assert not (tmp_path / "course_structures.csv").exists()
+    }
+    assert not path.parent.exists()
 
 
 def test_extract_and_load_skips_unselected_table(monkeypatch):

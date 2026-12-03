@@ -24,6 +24,10 @@ from panorama_elt.panorama_logger.setup_logger import log
 from panorama_elt.__about__ import __version__
 
 
+class IncompleteExtraction(RuntimeError):
+    """One or more datasource exports or Athena updates failed."""
+
+
 def load_settings(config_file: str) -> dict:
     """
     Load config_file as settings.
@@ -70,12 +74,16 @@ def validate_settings(settings):
                         if not isinstance(field, dict):
                             raise ValueError('Fields must be mappings')
                         identifier(field.get('name'))
-                    partitions = table.get('partitions') or {}
+                    partitions = table.get('partitions')
+                    if partitions is None:
+                        continue
                     if not isinstance(partitions, dict):
                         raise ValueError('Partitions must be a mapping')
                     partition_fields = partitions.get('partition_fields', [])
                     if not isinstance(partition_fields, list):
                         raise ValueError('Partition fields must be a list')
+                    if not partition_fields:
+                        raise ValueError('Partition fields must contain at least one field')
                     interval = partitions.get('interval')
                     if interval:
                         identifier(partitions.get('timestamp_field'))
@@ -116,6 +124,7 @@ def cli(ctx, debug, file):
     # Load settings file
     settings = load_settings(config_file)
 
+    ctx.obj['debug'] = debug
     ctx.obj['config_file'] = config_file
     ctx.obj['settings'] = settings
 
@@ -155,7 +164,7 @@ def _selection_options(func):
     func = click.option("--datasource", "-d", default=None,
                         help="Operate only on this datasource")(func)
     func = click.option("--all", "-a", "all_", is_flag=True, default=False,
-                        help="Operate on all tables of all datasources")(func)
+                        help="Operate on all tables of the selected datasources")(func)
     return func
 
 
@@ -168,8 +177,6 @@ def _dispatch(ctx, worker, all_, datasource, tables, **extra):
     """
     if all_ and tables:
         raise click.UsageError("--all and --table cannot be used together")
-    if all_ and datasource:
-        raise click.UsageError("--all and --datasource cannot be used together")
     if not all_ and not (datasource or tables):
         raise click.UsageError("Either --all or --datasource or --table must be specified")
     sources = list(_iter_datasources(ctx.obj['settings'], datasource))
@@ -177,6 +184,10 @@ def _dispatch(ctx, worker, all_, datasource, tables, **extra):
         raise click.UsageError(f'Unknown datasource: {datasource}')
     if tables and worker is not _set_tables:
         known = {table['name'] for source in sources for table in source.get('tables', [])}
+        if worker is _extract_and_load:
+            for source in sources:
+                if source.get('type') in {'csv', 'xls'} and not source.get('tables'):
+                    known.update(_get_datasource(None, source).get_tables())
         missing = set(tables.split(',')) - known
         if missing:
             raise click.UsageError(f'Unknown tables: {sorted(missing)}')
@@ -184,7 +195,9 @@ def _dispatch(ctx, worker, all_, datasource, tables, **extra):
         if 'datalake' not in ctx.obj:
             ctx.obj['datalake'] = PanoramaDatalake(ctx.obj['settings']['datalake'])
         worker(ctx, datasource=datasource, tables=tables, **extra)
-    except Exception as exc:
+    except IncompleteExtraction as exc:
+        if ctx.obj.get('debug'):
+            raise
         raise click.ClickException(str(exc)) from exc
 
 
@@ -242,6 +255,7 @@ def _extract_and_load(ctx, datasource=None, tables=None, force=False):
             datasource_obj = _get_datasource(datalake, ds_settings)
             datasource_obj.extract_and_load(selected_tables=tables, force=force)
         except Exception as exc:
+            log.debug("Datasource extraction failed", exc_info=True)
             failures.append(f"{ds_settings['name']}: {exc}")
         finally:
             if datasource_obj is not None and hasattr(datasource_obj, 'close'):
@@ -249,9 +263,10 @@ def _extract_and_load(ctx, datasource=None, tables=None, force=False):
     try:
         datalake.get_athena_executions()
     except Exception as exc:
+        log.debug("Checking Athena executions failed", exc_info=True)
         failures.append(str(exc))
     if failures:
-        raise RuntimeError('Incomplete extraction: ' + '; '.join(failures))
+        raise IncompleteExtraction('Incomplete extraction: ' + '; '.join(failures))
 
 
 @cli.command(help='Creates datalake tables for all tables defined in the settings file. '
@@ -391,7 +406,7 @@ def _set_tables(ctx, datasource=None, tables=None):
         ds_settings['tables'] = [{'name': t} for t in table_list]
 
     if selected and set(selected) - found:
-        raise ValueError(f'Unknown source tables: {sorted(set(selected) - found)}')
+        raise click.UsageError(f'Unknown source tables: {sorted(set(selected) - found)}')
     save_settings(config_file=config_file, settings=settings)
 
     click.echo("{} updated".format(config_file))

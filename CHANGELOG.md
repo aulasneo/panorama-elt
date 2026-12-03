@@ -2,7 +2,9 @@
 
 ## Version 1.1.0 (2026-12-03)
 
-feat: support multiple URIs in MONGODB_HOST.
+Support comma-separated MongoDB hosts in MONGODB_HOST.
+
+[Verawood upgrade and validation record](docs/verawood-validation.md)
 
 ## Version 1.0.1 (2026-07-08)
 

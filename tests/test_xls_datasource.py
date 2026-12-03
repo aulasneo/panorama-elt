@@ -1,5 +1,4 @@
 """Tests for the Excel datasource, including the openpyxl accessors used on Python 3.12."""
-import types
 
 import openpyxl
 
@@ -7,17 +6,16 @@ from panorama_elt.xls_datasource.xls_datasource import XLSDatasource
 
 
 class FakeSheet:
-    """Backs ``sheet.cell(row, column).value`` with a sparse grid dict."""
+    """Streams rows from a sparse grid."""
 
     def __init__(self, grid):
         self.grid = grid
 
-    def cell(self, row, column):
-        return types.SimpleNamespace(value=self.grid.get((row, column)))
-
-    def iter_rows(self, min_row, max_col, values_only):
+    def iter_rows(self, values_only, min_row=1, max_row=None, max_col=None):
         assert values_only
-        for row in range(min_row, max((cell[0] for cell in self.grid), default=0) + 1):
+        max_row = max_row or max((row for row, col in self.grid), default=0)
+        max_col = max_col or max((col for row, col in self.grid), default=0)
+        for row in range(min_row, max_row + 1):
             yield tuple(self.grid.get((row, col)) for col in range(1, max_col + 1))
 
 
@@ -67,7 +65,7 @@ def test_get_tables_returns_sheet_names_and_closes(monkeypatch):
     assert instances[0].closed
 
 
-def test_get_fields_reads_header_via_cell_accessors(monkeypatch):
+def test_get_fields_reads_first_header_row(monkeypatch):
     grid = {(1, 1): "username", (1, 2): "email", (1, 3): None}
     instances = patch_workbook(monkeypatch, {"Sheet1": grid})
     ds = XLSDatasource(datalake=FakeDatalake(), datasource_settings={"location": "/data.xlsx"})
