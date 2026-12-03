@@ -15,10 +15,10 @@ import click
 
 from panorama_elt.course_structures_datasource.course_structures_datasource import CourseStructuresDatasource
 from panorama_elt.csv_datasource.csv_datasource import CSVDatasource
-from panorama_elt.mysql_datasource.mysql_datasource import MySQLDatasource, identifier
+from panorama_elt.mysql_datasource.mysql_datasource import MySQLDatasource, identifier as mysql_identifier
 from panorama_elt.xls_datasource.xls_datasource import XLSDatasource
 
-from panorama_elt.panorama_datalake.panorama_datalake import PanoramaDatalake
+from panorama_elt.panorama_datalake.panorama_datalake import PanoramaDatalake, identifier as athena_identifier
 
 from panorama_elt.panorama_logger.setup_logger import log
 from panorama_elt.__about__ import __version__
@@ -66,14 +66,16 @@ def validate_settings(settings):
                 raise click.ClickException('Every table requires a name')
             if source['type'] == 'mysql':
                 try:
-                    identifier(table['name'])
+                    mysql_identifier(table['name'])
+                    for name in _datalake_names(table, settings['datalake'].get('base_prefix')):
+                        athena_identifier(name)
                     fields = table.get('fields', [])
                     if not isinstance(fields, list):
                         raise ValueError('Table fields must be a list')
                     for field in fields:
                         if not isinstance(field, dict):
                             raise ValueError('Fields must be mappings')
-                        identifier(field.get('name'))
+                        athena_identifier(field.get('name'))
                     partitions = table.get('partitions')
                     if partitions is None:
                         continue
@@ -86,11 +88,11 @@ def validate_settings(settings):
                         raise ValueError('Partition fields must contain at least one field')
                     interval = partitions.get('interval')
                     if interval:
-                        identifier(partitions.get('timestamp_field'))
+                        mysql_identifier(partitions.get('timestamp_field'))
                         if not re.fullmatch(r'\d+\s+(SECOND|MINUTE|HOUR|DAY|WEEK|MONTH|YEAR)', str(interval), re.I):
                             raise ValueError('Invalid incremental interval')
                     for field in partition_fields:
-                        identifier(field)
+                        athena_identifier(field)
                         if fields and field not in [item['name'] for item in fields]:
                             raise ValueError('Partition field must be included in fields')
                 except (ValueError, TypeError) as exc:
@@ -184,12 +186,19 @@ def _dispatch(ctx, worker, all_, datasource, tables, **extra):
         raise click.UsageError(f'Unknown datasource: {datasource}')
     if tables and worker is not _set_tables:
         known = {table['name'] for source in sources for table in source.get('tables', [])}
+        discovery_failures = {}
         if worker is _extract_and_load:
             for source in sources:
                 if source.get('type') in {'csv', 'xls'} and not source.get('tables'):
-                    known.update(_get_datasource(None, source).get_tables())
+                    try:
+                        known.update(_get_datasource(None, source).get_tables())
+                    except Exception as exc:
+                        log.debug("Table discovery failed", exc_info=True)
+                        discovery_failures[source['name']] = exc
         missing = set(tables.split(',')) - known
-        if missing:
+        if discovery_failures:
+            extra['discovery_failures'] = discovery_failures
+        elif missing:
             raise click.UsageError(f'Unknown tables: {sorted(missing)}')
     try:
         if 'datalake' not in ctx.obj:
@@ -241,15 +250,18 @@ def extract_and_load(ctx, all_, datasource, tables, force):
     _dispatch(ctx, _extract_and_load, all_, datasource, tables, force=force)
 
 
-def _extract_and_load(ctx, datasource=None, tables=None, force=False):
+def _extract_and_load(ctx, datasource=None, tables=None, force=False, discovery_failures=None):
     """
     Query the datasources defined in the settings and uploads to the datalake
     :param force: boolean. Force a full dump for tables with incremental updates configured
     :return:
     """
     datalake = ctx.obj['datalake']
-    failures = []
+    discovery_failures = discovery_failures or {}
+    failures = [f"{name}: {exc}" for name, exc in discovery_failures.items()]
     for ds_settings in _iter_datasources(ctx.obj['settings'], datasource):
+        if ds_settings['name'] in discovery_failures:
+            continue
         datasource_obj = None
         try:
             datasource_obj = _get_datasource(datalake, ds_settings)

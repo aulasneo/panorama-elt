@@ -1,4 +1,5 @@
 """Tests for the MySQL datasource: CSV serialisation and cursor-driven queries."""
+import csv
 import datetime
 import tempfile
 import types
@@ -58,12 +59,15 @@ class ErrorOnceCursor(FakeCursor):
 class FakeDatalake:
     def __init__(self):
         self.uploads = []
+        self.uploaded_rows = []
 
     def upload_table_from_file(self, **kwargs):
         path = Path(kwargs['filename'])
         assert path.is_file()
         assert path.name == 'export.csv'
         assert path.parent.parent == Path(tempfile.gettempdir())
+        with path.open(encoding="utf-8", newline="") as export:
+            self.uploaded_rows.append(list(csv.reader(export, escapechar="\\")))
         self.uploads.append(kwargs)
 
 
@@ -184,6 +188,7 @@ def test_extract_and_load_without_partitions(monkeypatch, tmp_path):
         "table": "users",
         "update_partitions": True,
     }]
+    assert ds.datalake.uploaded_rows == [[["id", "email"], ["1", "a@x.com"], ["2", "b@x.com"]]]
     # the temporary csv is cleaned up after upload
     assert list(tmp_path.iterdir()) == []
 
@@ -261,6 +266,10 @@ def test_extract_and_load_with_partitions(monkeypatch, tmp_path):
          "field_partitions": {"org": "edX"}, "update_partitions": True},
         {"filename": ANY, "s3_filename": "events.csv", "table": "events",
          "field_partitions": {"org": "mit"}, "update_partitions": True},
+    ]
+    assert ds.datalake.uploaded_rows == [
+        [["id", "created"], ["1", "2024-01-01"]],
+        [["id", "created"], ["2", "2024-01-02"]],
     ]
     # the incremental query uses the configured interval on the timestamp field
     assert any("`created` >= date_sub(now(), interval 1 day)" in q for q in cursor.queries)

@@ -141,7 +141,26 @@ def test_cli_extracts_dynamically_named_csv(patch_boto3, tmp_path, selector):
     config.write_text(yaml.safe_dump(settings))
     result = CliRunner().invoke(panorama_elt.cli, ["--settings", str(config), "extract-and-load", *selector])
     assert result.exit_code == 0, result.output
-    assert any(session.s3.uploaded for session in patch_boto3)
+    assert [upload for session in patch_boto3 for upload in session.s3.uploaded] == [
+        ("/data/enrollments.csv", "test-bucket", "panorama/enrollments//data/enrollments.csv"),
+    ]
+
+
+def test_dynamic_discovery_failure_allows_independent_csv_upload(patch_boto3, tmp_path):
+    config = tmp_path / "settings.yaml"
+    _write_settings(tmp_path)
+    settings = yaml.safe_load(config.read_text())
+    settings["datasources"].insert(0, {"type": "xls", "name": "broken", "location": str(tmp_path / "missing.xlsx")})
+    config.write_text(yaml.safe_dump(settings))
+    result = CliRunner().invoke(panorama_elt.cli, [
+        "--settings", str(config), "extract-and-load", "--tables", "enrollments",
+    ])
+    assert result.exit_code == 1
+    assert "broken:" in result.output
+    assert "missing.xlsx" in result.output
+    assert [upload for session in patch_boto3 for upload in session.s3.uploaded] == [
+        ("/data/enrollments.csv", "test-bucket", "panorama/enrollments//data/enrollments.csv"),
+    ]
 
 
 def test_cli_preserves_unexpected_worker_exception(monkeypatch, patch_boto3, tmp_path):

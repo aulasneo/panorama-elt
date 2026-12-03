@@ -191,6 +191,30 @@ def test_mysql_config_rejected_before_connecting(table):
         ]})
 
 
+@pytest.mark.parametrize("table", [
+    {"name": "source$table"},
+    {"name": "source", "datalake_table_name": "bad-table"},
+    {"name": "source", "datalake_table_view": "bad-view"},
+    {"name": "source", "fields": [{"name": "bad$column"}]},
+    {"name": "source", "partitions": {"partition_fields": ["bad$partition"]}},
+])
+def test_incompatible_athena_names_fail_mysql_preflight(table):
+    with pytest.raises(click.ClickException, match="Invalid SQL identifier"):
+        panorama_elt.validate_settings({"datalake": {}, "datasources": [
+            {"name": "mysql", "type": "mysql", "tables": [table]},
+        ]})
+
+
+def test_mysql_source_names_can_differ_from_athena_destinations():
+    panorama_elt.validate_settings({"datalake": {}, "datasources": [
+        {"name": "mysql", "type": "mysql", "tables": [{
+            "name": "source`$table", "datalake_s3_table": "events",
+            "fields": [{"name": "1org"}],
+            "partitions": {"partition_fields": ["1org"], "timestamp_field": "changed$at", "interval": "1 day"},
+        }]},
+    ]})
+
+
 def test_valid_mysql_partition_configuration():
     panorama_elt.validate_settings({'datalake': {}, 'datasources': [
         {'name': 'source', 'type': 'mysql', 'tables': [
