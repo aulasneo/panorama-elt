@@ -1,0 +1,29 @@
+README.md
+  s_454494c63592ef::t_0089c82ecbfb44 448-449
+panorama_elt/course_structures_datasource/course_structures_datasource.py
+  s_454494c63592ef::t_0089c82ecbfb44 42
+  s_454494c63592ef::t_5bdf33850cd903 43-50,57
+tests/test_course_structures_datasource.py
+  s_454494c63592ef::t_5bdf33850cd903 82-101
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "ec88672f28fe3a3001dcd06470b754a20f89cb7d",
+  "prompts": {},
+  "humans": {
+    "h_67430f944e00e2": {
+      "author": "Andrés González <andres@aulasneo.com>"
+    }
+  },
+  "sessions": {
+    "s_454494c63592ef": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a23cce-22fe-7950-9eb3-93e84e977d2f",
+        "model": "gpt-6.2-astra"
+      },
+      "human_author": "Andrés González <andres@aulasneo.com>"
+    }
+  }
+}
