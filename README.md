@@ -445,7 +445,8 @@ the `rsa` extra for `sha256_password`/`caching_sha2_password`. This establishes
 driver protocol support; it does not substitute for testing the migrated schema,
 authentication configuration or a real replica set. Mongo topology discovery is
 enabled by default; `mongodb_direct_connection: true` is an explicit option for
-single-endpoint development tunnels. Connection diagnostics issue a real ping
+single-endpoint development tunnels. When `mongodb_host` contains multiple comma-separated
+hosts, the datasource always enables topology discovery. Connection diagnostics issue a real ping
 and read, rather than merely obtaining a collection handle.
 
 [cryptography 50.0.0](https://cryptography.io/en/stable/changelog/#v50-0-0)

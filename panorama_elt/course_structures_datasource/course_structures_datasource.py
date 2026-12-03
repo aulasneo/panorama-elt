@@ -39,13 +39,22 @@ class CourseStructuresDatasource:
         log.debug("Connecting to MongoDB database %s", self.mongodb_database)
 
         try:
+            hosts = [mongodb_host] if isinstance(mongodb_host, str) else mongodb_host or []
+            direct_connection = datasource_settings.get('mongodb_direct_connection', False)
+            if len(hosts) == 1:
+                # A URI can also contain commas in credentials, paths or query options.
+                authority = hosts[0].split('://', 1)[-1].split('/', 1)[0].split('?', 1)[0]
+                if ',' in authority.rsplit('@', 1)[-1]:
+                    direct_connection = False
+            else:
+                direct_connection = False
             self.client = MongoClient(
                     host=mongodb_host,
                     username=mongodb_username,
                     password=mongodb_password,
                     authSource=self.mongodb_database,
                     readPreference='secondaryPreferred',
-                    directConnection=datasource_settings.get('mongodb_direct_connection', False),
+                    directConnection=direct_connection,
                     serverSelectionTimeoutMS=10000,
                     )
             self.mongodb = self.client[self.mongodb_database]

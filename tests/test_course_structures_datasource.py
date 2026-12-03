@@ -79,6 +79,26 @@ def make_cs(monkeypatch, settings=None, mongodb=None, rows=None):
     return mod.CourseStructuresDatasource(datalake=None, datasource_settings=settings)
 
 
+@pytest.mark.parametrize("host,configured,expected", [
+    ("mongo1", True, True),
+    ("mongo1", False, False),
+    ("mongo1:27017,mongo2:27017,mongo3:27017", True, False),
+    (["mongo1", "mongo2"], True, False),
+    ("mongodb://mongo1/?compressors=zlib,zstd", True, True),
+])
+def test_mongo_direct_connection(monkeypatch, host, configured, expected):
+    from unittest.mock import MagicMock
+
+    client = MagicMock()
+    monkeypatch.setattr(mod, "MongoClient", client)
+    mod.CourseStructuresDatasource(None, {
+        "mongodb_host": host,
+        "mongodb_direct_connection": configured,
+    })
+    assert client.call_args.kwargs["host"] == host
+    assert client.call_args.kwargs["directConnection"] is expected
+
+
 def test_get_tables(monkeypatch):
     ds = make_cs(monkeypatch)
     assert ds.get_tables() == ["course_structures"]

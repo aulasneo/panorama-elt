@@ -1,5 +1,9 @@
 # Change log
 
+## Unreleased
+
+feat: support multiple URIs in MONGODB_HOST.
+
 ## Version 1.0.1 (2026-07-08)
 
 feat: run resiliently if a table does not exist
