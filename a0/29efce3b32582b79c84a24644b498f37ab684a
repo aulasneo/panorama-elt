@@ -1,0 +1,28 @@
+README.md
+  s_71ee6bb502ec86::t_78ed7120528530 147-149
+tests/test_panorama_datalake.py
+  s_71ee6bb502ec86::t_938e2364505272 27-43
+panorama_elt/panorama_datalake/panorama_datalake.py
+  s_71ee6bb502ec86::t_78ed7120528530 66,74
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "a029efce3b32582b79c84a24644b498f37ab684a",
+  "prompts": {},
+  "humans": {
+    "h_67430f944e00e2": {
+      "author": "Andrés González <andres@aulasneo.com>"
+    }
+  },
+  "sessions": {
+    "s_71ee6bb502ec86": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2650e-edb8-7aa1-bb9b-f5112db27cc7",
+        "model": "gpt-6.1-terra"
+      },
+      "human_author": "Andrés González <andres@aulasneo.com>"
+    }
+  }
+}
