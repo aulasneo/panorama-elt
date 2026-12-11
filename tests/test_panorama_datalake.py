@@ -24,6 +24,23 @@ def test_init_with_access_key_creates_session(patch_boto3):
     assert patch_boto3, "boto3.Session should have been created"
 
 
+@pytest.mark.parametrize("credentials", [
+    {},
+    {"aws_access_key": "", "aws_secret_access_key": ""},
+    {"aws_access_key": "AKIA"},
+    {"aws_secret_access_key": "secret"},
+    {"aws_access_key": "AKIA", "aws_secret_access_key": ""},
+])
+def test_incomplete_credentials_use_default_chain(monkeypatch, credentials):
+    from unittest.mock import MagicMock
+    import panorama_elt.panorama_datalake.panorama_datalake as mod
+
+    session = MagicMock()
+    monkeypatch.setattr(mod.boto3, "Session", session)
+    mod.PanoramaDatalake({"panorama_raw_data_bucket": "b", **credentials})
+    session.assert_called_once_with(region_name="us-east-1")
+
+
 def test_init_without_bucket_exits(patch_boto3):
     from panorama_elt.panorama_datalake.panorama_datalake import PanoramaDatalake
 

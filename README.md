@@ -144,6 +144,9 @@ data, the extractor logs a warning, leaves the weight unset and continues the up
 
 - aws_access_key
 - aws_secret_access_key
+
+When either AWS credential is empty or omitted, boto3 uses its default credential
+chain (such as environment variables, AWS profiles, or an instance role).
 - aws_region (of the athena engine)
 
 #### Identify the LMS 
