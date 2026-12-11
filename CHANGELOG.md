@@ -1,6 +1,6 @@
 # Change log
 
-## Unreleased
+## Version 1.2.0 (2026-12-11)
 
 Use boto3’s default credential chain when either configured credential is empty or unset
 
