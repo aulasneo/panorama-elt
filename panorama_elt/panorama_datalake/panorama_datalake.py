@@ -63,7 +63,7 @@ class PanoramaDatalake:
         # List of athena executions to track
         self.executions = []
 
-        if datalake_settings.get('aws_access_key'):
+        if datalake_settings.get('aws_access_key') and datalake_settings.get('aws_secret_access_key'):
             log.debug("Creating boto3 session with access key {}".format(datalake_settings.get('aws_access_key')))
             session = boto3.Session(
                 aws_access_key_id=datalake_settings.get('aws_access_key'),
@@ -71,7 +71,7 @@ class PanoramaDatalake:
                 region_name=datalake_settings.get('aws_region', 'us-east-1')
             )
         else:
-            log.debug("Creating boto3 session without access key")
+            log.debug("Creating boto3 session using the default credential chain")
             session = boto3.Session(region_name=datalake_settings.get('aws_region', 'us-east-1'))
 
         config = Config(connect_timeout=10, read_timeout=30,

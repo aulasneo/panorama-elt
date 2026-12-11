@@ -1,5 +1,9 @@
 # Change log
 
+## Unreleased
+
+Use boto3’s default credential chain when either configured credential is empty or unset
+
 ## Version 1.1.0 (2026-12-03)
 
 Support comma-separated MongoDB hosts in MONGODB_HOST.
